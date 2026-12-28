@@ -88,9 +88,12 @@ class Executor:
         raise exc
 
     def close(self):
-        for session in self.sessions.values():
-            session.close()
-        self.sessions.clear()
+        while self.sessions:
+            try:
+                self.sessions.popitem()[1].close()
+            except BaseException:       # a signal ended the wait; the other tools must stop too
+                self.close()
+                raise
 
     def _session(self, impl):
         if impl["machine"] not in self.sessions:

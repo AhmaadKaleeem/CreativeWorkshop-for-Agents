@@ -173,6 +173,19 @@ class SparseSourceTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_ctrl_c_ends_a_call_even_if_the_killed_tool_is_slow_to_go(self):
+        with open(os.path.join(self.provider_dir, "src", "adapter.py"), "w", encoding="utf-8") as f:
+            f.write("import time\ntime.sleep(10)\n")
+        provider = {"dir": self.provider_dir, "manifest": {"machine": "stuck", "entry": "src/adapter.py"}}
+        session = self.mod.VenvRuntime(self.state_dir).session(provider)
+        try:
+            with mock.patch.object(session, "_reply", side_effect=KeyboardInterrupt), \
+                    mock.patch.object(session.process, "wait", side_effect=subprocess.TimeoutExpired("stuck", 5)):
+                with self.assertRaises(KeyboardInterrupt):
+                    session.call("describe")
+        finally:
+            session.close()
+
     def answer_after(self, *stray, reply='{"jsonrpc": "2.0", "id": 1, "result": {"value": 42}}\n'):
         """What the engine makes of a tool that writes other things before its reply."""
         with open(os.path.join(self.provider_dir, "src", "adapter.py"), "w", encoding="utf-8") as f:

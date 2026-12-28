@@ -410,7 +410,8 @@ class Session:
                 os.killpg(self.process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        self.process.wait(timeout=5)
+        with contextlib.suppress(subprocess.TimeoutExpired):     # killed, but slow to go: do not hide why cw stops
+            self.process.wait(timeout=5)
 
     def _reply(self):
         """The provider's reply, or None if it stopped. Libraries sometimes print to the same stream: that goes to the log."""
@@ -454,7 +455,7 @@ class Session:
             response = self._reply()
         except (BrokenPipeError, OSError):
             response = None
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, SystemExit):
             self._stop()
             raise
         finally:
@@ -476,13 +477,13 @@ class Session:
     def close(self):
         if self.process.poll() is None:
             try:
-                self.process.stdin.close()
-            except OSError:
-                pass
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._stop()
+                with contextlib.suppress(OSError):
+                    self.process.stdin.close()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.process.wait(timeout=5)
+            finally:                    # also when a signal ends the wait
+                if self.process.poll() is None:
+                    self._stop()
         for stream in (self.process.stdin, self.process.stdout):
             try:
                 if stream and not stream.closed:

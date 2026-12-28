@@ -7,7 +7,9 @@ each other; they receive what they need here.
 import glob
 import importlib.util
 import os
+import signal
 import sys
+import time
 
 import yaml
 
@@ -64,9 +66,37 @@ def _load(folder, manifest):
     return module
 
 
+class _Stopped(SystemExit):
+    """SIGTERM or SIGHUP arrived. `code` is the signal."""
+
+
+_ignore_until = 0
+
+
+def _on_stop_signal(signum, _frame):
+    """Leave, so the running tools are stopped too. A second signal within 10 seconds must not cut that short."""
+    global _ignore_until
+    now = time.monotonic()
+    if now < _ignore_until:
+        return
+    _ignore_until = now + 10
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
+    raise _Stopped(signum)
+
+
 if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     system = compose(os.environ.get("CW_ASSEMBLY", os.path.join(ROOT, "assembly", "default.yaml")))
-    sys.exit(system["interface"].main(sys.argv[1:]))
+    if os.name != "nt":             # Windows ends a process without telling it
+        for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(each) != signal.SIG_IGN:        # nohup asked to keep running
+                signal.signal(each, _on_stop_signal)
+    try:
+        sys.exit(system["interface"].main(sys.argv[1:]))
+    except _Stopped as stop:        # end by the same signal, so whoever started cw sees a normal stop
+        signal.signal(stop.code, signal.SIG_DFL)
+        os.kill(os.getpid(), stop.code)
+        os._exit(128 + stop.code)   # process 1 of a container cannot end itself by a signal
